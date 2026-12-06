@@ -3,6 +3,7 @@
 use crate::{
     app::App,
     constants::{BOT_DIFFICULTY_COUNT, Pages, Popups},
+    game_logic::clock::Clock,
     handlers::handler::fallback_key_handler,
     state::{resume::ResumeMode, ui_state::NewGame},
 };
@@ -195,7 +196,7 @@ fn handle_form_left(app: &mut App, game_mode: AvailableGameMode) {
             }
             BotFormField::DifficultySelection => cycle_difficulty_prev(app),
         },
-        AvailableGameMode::PGNLoader => {}
+        AvailableGameMode::PGNLoader => app.game_mode_state.form_cursor = 0,
     }
 }
 
@@ -262,7 +263,7 @@ fn handle_form_right(app: &mut App, game_mode: AvailableGameMode) {
             }
             BotFormField::DifficultySelection => cycle_difficulty_next(app),
         },
-        AvailableGameMode::PGNLoader => {}
+        AvailableGameMode::PGNLoader => app.game_mode_state.form_cursor = 1,
     }
 }
 
@@ -331,7 +332,16 @@ fn handle_form_enter(app: &mut App, game_mode: AvailableGameMode) {
             }
             BotFormField::DifficultySelection => finish_form(app, Pages::Bot),
         },
-        AvailableGameMode::PGNLoader => {}
+        AvailableGameMode::PGNLoader => {
+            // Dismissing either input dialog must restore menu navigation (#349).
+            app.game_mode_state.form_active = false;
+            app.game.ui.prompt.reset();
+            app.ui_state.current_popup = Some(if app.game_mode_state.form_cursor == 0 {
+                Popups::LoadPgnPath
+            } else {
+                Popups::LoadPgnPaste
+            });
+        }
     }
 }
 
@@ -366,14 +376,7 @@ fn handle_menu_navigation(app: &mut App, key_event: KeyEvent, game_mode: Availab
                     }
                 }
                 AvailableGameMode::PGNLoader => {
-                    // PGN loading opens a path-entry popup, not a configuration
-                    // form. Leaving `form_active` set (it is enabled above for the
-                    // form-based modes) made the page handler treat the menu as a
-                    // form, so after the popup was dismissed the arrow keys were
-                    // swallowed until a second Esc (issue #349).
-                    app.game_mode_state.form_active = false;
                     app.game.ui.prompt.reset();
-                    app.ui_state.current_popup = Some(Popups::LoadPgnPath);
                 }
                 _ => {
                     app.game_mode_state.form_active = true;
@@ -424,10 +427,7 @@ pub fn cycle_difficulty_next(app: &mut App) {
 }
 
 fn apply_clock_and_start(app: &mut App, page: Pages) {
-    if let Some(seconds) = app.game_mode_state.get_time_control_seconds() {
-        use crate::game_logic::clock::Clock;
-        app.game.logic.clock = Some(Clock::new(seconds));
-    }
+    app.game.logic.clock = Clock::new(app.game_mode_state.get_time_control());
     finish_form(app, page);
 }
 

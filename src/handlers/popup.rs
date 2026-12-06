@@ -4,10 +4,12 @@ use crate::{
     app::App,
     constants::{Pages, Popups},
     handlers::{game_mode_menu::start_game, handler::fallback_key_handler},
+    pgn_viewer::PgnViewer,
+    sound::play_menu_nav_sound,
     state::{resume::ResumeMode, ui_state::NewGame},
     utils::normalize_lowercase_to_san,
 };
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use shakmaty::san::San;
 
 /// Handles keyboard input when a popup is active.
@@ -25,11 +27,14 @@ pub fn handle_popup_input(app: &mut App, key_event: KeyEvent, popup: Popups) {
         Popups::Error => handle_error_popup(app, key_event),
         Popups::Success => handle_success_popup(app, key_event),
         Popups::LoadPgnPath => handle_load_pgn_path(app, key_event),
+        Popups::LoadPgnPaste => handle_load_pgn_paste(app, key_event),
         Popups::EnterGameCode => handle_enter_game_code(app, key_event),
         Popups::EnterLichessToken => handle_enter_lichess_token(app, key_event),
         Popups::SeekingLichessGame => handle_seeking_lichess_game(app, key_event),
+        Popups::LichessTimeControl => handle_lichess_time_control(app, key_event),
         Popups::ResignConfirmation => handle_resign_confirmation(app, key_event),
         Popups::NewGameConfirmation => handle_new_game_confirmation(app, key_event),
+        Popups::HomeConfirmation => handle_home_confirmation(app, key_event),
         Popups::MoveInputSelection => handle_move_input_selection(app, key_event),
         Popups::EnterEnginePath => handle_enter_engine_path(app, key_event),
         _ => fallback_key_handler(app, key_event),
@@ -166,6 +171,38 @@ fn handle_success_popup(app: &mut App, key_event: KeyEvent) {
     }
 }
 
+/// Replaces the PGN text as a single input, preserving embedded newlines.
+pub fn handle_paste_event(app: &mut App, text: String) {
+    if app.ui_state.current_popup == Some(Popups::LoadPgnPaste) {
+        let prompt = &mut app.game.ui.prompt;
+        prompt.input = text.replace("\r\n", "\n").replace('\r', "\n");
+        prompt.error = None;
+    }
+}
+
+fn handle_load_pgn_paste(app: &mut App, key_event: KeyEvent) {
+    match key_event.code {
+        KeyCode::Enter => match PgnViewer::from_pgn_str(&app.game.ui.prompt.input) {
+            Ok(games) => open_pgn_viewer(app, games),
+            Err(error) => app.game.ui.prompt.error = Some(error),
+        },
+        KeyCode::Esc => {
+            app.game.ui.prompt.reset();
+            app.ui_state.close_popup();
+        }
+        KeyCode::Char('c' | 'C') if key_event.modifiers == KeyModifiers::CONTROL => app.quit(),
+        _ => {}
+    }
+}
+
+fn open_pgn_viewer(app: &mut App, games: Vec<PgnViewer>) {
+    app.pgn_viewer_state = Some(games);
+    app.pgn_viewer_game_idx = 0;
+    app.ui_state.current_page = Pages::PgnViewer;
+    app.ui_state.close_popup();
+    app.game.ui.prompt.reset();
+}
+
 fn handle_load_pgn_path(app: &mut App, key_event: KeyEvent) {
     match key_event.code {
         KeyCode::Enter => {
@@ -175,14 +212,8 @@ fn handle_load_pgn_path(app: &mut App, key_event: KeyEvent) {
                 app.ui_state.current_popup = None;
                 return;
             }
-            match crate::pgn_viewer::PgnViewer::from_file(&path) {
-                Ok(games) => {
-                    app.pgn_viewer_state = Some(games);
-                    app.pgn_viewer_game_idx = 0;
-                    app.ui_state.current_page = Pages::PgnViewer;
-                    app.ui_state.current_popup = None;
-                    app.game.ui.prompt.reset();
-                }
+            match PgnViewer::from_file(&path) {
+                Ok(games) => open_pgn_viewer(app, games),
                 Err(e) => {
                     app.ui_state.popup_message = Some(format!("Failed to load PGN:\n{}", e));
                     app.ui_state.current_popup = Some(Popups::Error);
@@ -262,9 +293,40 @@ fn handle_seeking_lichess_game(app: &mut App, key_event: KeyEvent) {
     }
 }
 
+fn handle_lichess_time_control(app: &mut App, key_event: KeyEvent) {
+    match key_event.code {
+        KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => {
+            // Only Rapid (3) and Classical (4) are valid for Lichess seeks.
+            let cursor = &mut app.game_mode_state.clock_cursor;
+            *cursor = if *cursor >= 4 { 3 } else { 4 };
+            play_menu_nav_sound();
+        }
+        KeyCode::Enter | KeyCode::Char(' ') => {
+            let cursor = app.game_mode_state.clock_cursor.clamp(3, 4);
+            app.ui_state.close_popup();
+            app.ui_state.menu_cursor = 0;
+            app.ui_state.current_page = Pages::Lichess;
+            app.create_lichess_opponent(cursor);
+        }
+        KeyCode::Esc | KeyCode::Char('b') => {
+            app.ui_state.close_popup();
+            app.ui_state.current_page = Pages::LichessMenu;
+        }
+        _ => fallback_key_handler(app, key_event),
+    }
+}
+
 fn handle_resign_confirmation(app: &mut App, key_event: KeyEvent) {
     match key_event.code {
         KeyCode::Char('y' | 'Y') | KeyCode::Enter => app.confirm_resign_game(),
+        KeyCode::Char('n' | 'N') | KeyCode::Esc => app.ui_state.close_popup(),
+        _ => fallback_key_handler(app, key_event),
+    }
+}
+
+fn handle_home_confirmation(app: &mut App, key_event: KeyEvent) {
+    match key_event.code {
+        KeyCode::Char('y' | 'Y') | KeyCode::Enter => app.reset_home(),
         KeyCode::Char('n' | 'N') | KeyCode::Esc => app.ui_state.close_popup(),
         _ => fallback_key_handler(app, key_event),
     }
@@ -334,16 +396,10 @@ fn handle_move_input_selection(app: &mut App, key_event: KeyEvent) {
                 }
             };
 
-            let from = match chess_move.from() {
-                Some(from) => from,
-                None => {
-                    app.game.ui.prompt.error = Some("Illegal move".into());
-                    return;
-                }
-            };
-
-            app.game
-                .apply_player_move(from, chess_move.to(), chess_move.promotion());
+            if !app.submit_typed_move(&chess_move) {
+                app.game.ui.prompt.error = Some("Illegal move".into());
+                return;
+            }
             app.game.ui.prompt.reset();
         }
         KeyCode::Char(to_insert) => app.game.ui.prompt.enter_char(to_insert),

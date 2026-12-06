@@ -22,8 +22,10 @@ use crate::{
             engine_path::render_enter_engine_path_popup,
             error::render_error_popup,
             help::render_help_popup,
+            home_confirmation::render_home_confirmation_popup,
             lichess::{
                 game_code::render_enter_game_code_popup, puzzle_end::render_puzzle_end_popup,
+                time_control::render_lichess_time_control_popup,
                 token::render_enter_lichess_token_popup,
             },
             loading::render_loading_popup,
@@ -33,7 +35,7 @@ use crate::{
                 wait_for_player::render_wait_for_other_player,
             },
             new_game::render_new_game_confirmation_popup,
-            pgn::path::render_load_pgn_popup,
+            pgn::path::{render_load_pgn_popup, render_pgn_paste_popup},
             resignation::render_resign_confirmation_popup,
             success::render_success_popup,
         },
@@ -106,11 +108,17 @@ pub fn render(app: &mut App, frame: &mut Frame<'_>) {
                 .alignment(Alignment::Center);
             frame.render_widget(paragraph, popup_area);
         }
+        Some(Popups::LichessTimeControl) => {
+            render_lichess_time_control_popup(frame, app);
+        }
         Some(Popups::EnterGameCode) => {
             render_enter_game_code_popup(frame, &app.game.ui.prompt);
         }
         Some(Popups::LoadPgnPath) => {
             render_load_pgn_popup(frame, &app.game.ui.prompt);
+        }
+        Some(Popups::LoadPgnPaste) => {
+            render_pgn_paste_popup(frame, &app.game.ui.prompt);
         }
         Some(Popups::EnterLichessToken) => {
             render_enter_lichess_token_popup(frame, &app.game.ui.prompt);
@@ -120,6 +128,9 @@ pub fn render(app: &mut App, frame: &mut Frame<'_>) {
         }
         Some(Popups::NewGameConfirmation) => {
             render_new_game_confirmation_popup(frame, app);
+        }
+        Some(Popups::HomeConfirmation) => {
+            render_home_confirmation_popup(frame);
         }
         Some(Popups::PuzzleEndScreen) => {
             // Show puzzle completion message

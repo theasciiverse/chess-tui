@@ -1,7 +1,8 @@
 //! Lichess authentication, game streaming, and puzzle management.
 
 use crate::app::App;
-use crate::constants::{DOCS_URL, Pages, Popups, SLEEP_DURATION_RESIGN_MS};
+use crate::constants::{DOCS_URL, LICHESS_TIME_CONTROLS, Pages, Popups, SLEEP_DURATION_RESIGN_MS};
+use crate::game_logic::clock::Clock;
 use crate::game_logic::game::GameState;
 use crate::game_logic::opponent::Opponent;
 use crate::game_logic::puzzle::PuzzleGame;
@@ -11,21 +12,15 @@ use shakmaty::Color;
 use std::sync::mpsc::channel;
 
 impl App {
+    const LICHESS_CLIENT_NOT_INITIALIZED_MSG: &'static str =
+        "Lichess client not properly initialized, did you configure a lichess token ?";
+
     /// Validates a Lichess API token by fetching the user profile, then saves it to config and
     /// navigates to the Lichess menu on success, or shows an error popup on failure.
     pub fn save_and_validate_lichess_token(&mut self, token: String) {
         // First, try to validate the token by fetching the user profile
 
-        let Ok(client) = self.lichess_state.require_client() else {
-            self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
-                Popups::Error,
-            );
-            return;
-        };
-
-        match client.get_user_profile() {
+        match LichessClient::new(token.clone()).get_user_profile() {
             Ok(profile) => {
                 // Token is valid, save it
                 self.lichess_state.token = Some(token.clone());
@@ -85,11 +80,10 @@ impl App {
 
     /// Starts a background thread to seek a Lichess correspondence game and opens the seeking popup.
     /// The result is polled each tick via `check_lichess_seek`.
-    pub fn create_lichess_opponent(&mut self) {
+    pub fn create_lichess_opponent(&mut self, cursor: u8) {
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -102,20 +96,25 @@ impl App {
         let cancellation_token = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.lichess_state.cancellation_token = Some(cancellation_token.clone());
 
+        // Lichess board seek only supports the two presets in
+        // `LICHESS_TIME_CONTROLS` (cursor 3 or 4 in the shared time control
+        // list).
+        let idx = usize::from(cursor >= 4);
+        let time_control = LICHESS_TIME_CONTROLS[idx];
+        let (time, increment) = (time_control.minutes, time_control.increment);
+
         self.ui_state.current_popup = Some(Popups::SeekingLichessGame);
 
-        std::thread::spawn(move || {
-            // Seek a correspondence game (no timer) since timer isn't implemented yet
-            // Using 0,0 which will trigger the days parameter in seek_game
-            match client.seek_game(0, 0, cancellation_token) {
+        std::thread::spawn(
+            move || match client.seek_game(time, increment, cancellation_token) {
                 Ok((game_id, color)) => {
                     let _ = tx.send(LichessUpdate::SeekResult(Ok((game_id, color))));
                 }
                 Err(e) => {
                     let _ = tx.send(LichessUpdate::SeekResult(Err(e.to_string())));
                 }
-            }
-        });
+            },
+        );
     }
 
     /// Joins an existing Lichess game by ID or full URL. Fetches the player color from the server
@@ -123,8 +122,7 @@ impl App {
     pub fn join_lichess_game_by_code(&mut self, game_code: String) {
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -262,8 +260,7 @@ impl App {
         if fen.is_none() {
             let Ok(client) = self.lichess_state.require_client() else {
                 self.ui_state.show_message_popup(
-                    "Lichess client not properly initialized, did you configure a lichess token ?"
-                        .to_string(),
+                    Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                     Popups::Error,
                 );
                 return false;
@@ -288,8 +285,7 @@ impl App {
 
             let Ok(client) = self.lichess_state.require_client() else {
                 self.ui_state.show_message_popup(
-                    "Lichess client not properly initialized, did you configure a lichess token ?"
-                        .to_string(),
+                    Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                     Popups::Error,
                 );
                 return false;
@@ -373,10 +369,12 @@ impl App {
         self.ui_state.close_popup();
         self.ui_state.end_screen_dismissed = false;
 
+        // Best-effort initial clock; the first game event resyncs with the server.
+        self.game.logic.clock = Clock::new(self.game_mode_state.get_time_control());
+
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -446,8 +444,7 @@ impl App {
     pub fn fetch_ongoing_games(&mut self) {
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -491,8 +488,7 @@ impl App {
 
             let Ok(client) = self.lichess_state.require_client() else {
                 self.ui_state.show_message_popup(
-                    "Lichess client not properly initialized, did you configure a lichess token ?"
-                        .to_string(),
+                    Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                     Popups::Error,
                 );
                 return;
@@ -552,8 +548,7 @@ impl App {
     pub fn fetch_lichess_user_profile(&mut self) {
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -654,8 +649,7 @@ impl App {
 
         let Ok(client) = self.lichess_state.require_client() else {
             self.ui_state.show_message_popup(
-                "Lichess client not properly initialized, did you configure a lichess token ?"
-                    .to_string(),
+                Self::LICHESS_CLIENT_NOT_INITIALIZED_MSG.to_string(),
                 Popups::Error,
             );
             return;
@@ -705,8 +699,12 @@ impl App {
         }
 
         // Convert the move to UCI format (e.g., "e2e4")
-        let move_uci = format!("{}{}", from, to);
+        self.validate_puzzle_move_uci(format!("{}{}", from, to))
+    }
 
+    /// Validates an already executed puzzle move given in UCI format (e.g. "e2e4", "e7e8q").
+    /// Returns `true` if correct or if not in puzzle mode.
+    pub fn validate_puzzle_move_uci(&mut self, move_uci: String) -> bool {
         // We need to temporarily take puzzle_game out to avoid borrowing issues
         if let Some(mut puzzle_game) = self.lichess_state.puzzle_game.take() {
             let (is_correct, message) = puzzle_game.validate_move(

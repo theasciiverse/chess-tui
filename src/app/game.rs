@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::constants::{Pages, Popups};
+use crate::game_logic::clock::Clock;
 use crate::game_logic::game::Game;
 use crate::game_logic::game::GameState;
 use shakmaty::Color;
@@ -55,6 +56,27 @@ impl App {
         }
     }
 
+    /// Returns to the home page immediately before play starts, or asks for
+    /// confirmation once a game is in progress.
+    pub fn request_return_home(&mut self) {
+        let game_started = match self.ui_state.current_page {
+            Pages::Solo | Pages::Bot => !self.game.logic.game_board.move_history.is_empty(),
+            Pages::Multiplayer | Pages::Lichess => self
+                .game
+                .logic
+                .opponent
+                .as_ref()
+                .is_some_and(|opponent| opponent.game_started),
+            _ => false,
+        };
+
+        if game_started {
+            self.ui_state.show_popup(Popups::HomeConfirmation);
+        } else {
+            self.reset_home();
+        }
+    }
+
     /// Restarts the current game while keeping the same opponent and bot.
     /// Re-randomizes color if random color mode is active, re-initializes the clock, and
     /// triggers the bot's first move if it starts as White.
@@ -101,11 +123,8 @@ impl App {
         self.ui_state.close_popup();
 
         // Re-initialize clock for local games and bot games
-        if (is_local_game || is_bot_game)
-            && let Some(seconds) = self.game_mode_state.get_time_control_seconds()
-        {
-            use crate::game_logic::clock::Clock;
-            self.game.logic.clock = Some(Clock::new(seconds));
+        if is_local_game || is_bot_game {
+            self.game.logic.clock = Clock::new(self.game_mode_state.get_time_control());
         }
 
         if self
