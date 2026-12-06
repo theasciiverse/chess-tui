@@ -6,13 +6,15 @@ Ratatui), against a friend on the same computer or over the network,
 against a chess engine, or on Lichess. Upstream is the `upstream` remote;
 the `asciiverse` branch carries the changes below.
 
-Built from upstream `main` at `58b3f5e` (2026-10-17), 49 commits after
-its latest release, 2.7.1 (2026-05-21). The catalog title is "chess-tui",
+Built from upstream's release 2.9.0 (`9bc171e`, 2026-11-20), merged on
+2026-12-06. The catalog title is "chess-tui",
 the project's own name.
 
 ## Licence
 
-MIT (LICENSE, Thomas Mauran). Stockfish, shipped beside it (below), is
+GPL-3.0-or-later (LICENSE) since 2.9.0, which upstream relicensed from
+MIT; the earlier MIT notice is kept as LICENSE-MIT, and both go in every
+archive. Stockfish, shipped beside it (below), is
 GPL-3.0-or-later; it is a separate program that chess-tui starts and talks
 to over UCI, so the two keep their own licences.
 
@@ -67,7 +69,7 @@ Written to be offered upstream as a pull request:
   Linux (static, built in Alpine, x86-64 and ARM64, without the sound
   feature, as rodio links ALSA), macOS (x86-64 and ARM64) and Windows
   (x86-64, MSVC, with a MinGW Stockfish), each with `chess-tui`,
-  `stockfish`, LICENSE, README.md, this file and Stockfish's licence and
+  `stockfish`, LICENSE, LICENSE-MIT, README.md, this file and Stockfish's licence and
   authors; plus SHA256SUMS and the Stockfish source. Runs on our tags only
   (`*-av.*`).
 - `asciiverse/stockfish.sh` and `asciiverse/package.sh` do the building
