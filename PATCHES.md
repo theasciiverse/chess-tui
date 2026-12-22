@@ -98,3 +98,12 @@ on Windows is not confirmed here. macOS: not built here.
 - **How to play it, at the top of README.md.** A short note on installing and
   starting it with av, or from a release archive; the original text follows
   unchanged.
+
+## Windows ARM64
+
+- 2.9.0-av.2 adds a native Windows ARM64 build (aarch64-pc-windows-msvc):
+  chess-tui built on the windows-11-arm runner (rustup installed there when
+  the image lacks it), and Stockfish 11 as general-64, cross-built with
+  llvm-mingw 20261202 (pinned by sha256); no source change.
+- macOS archives in 2.9.0-av.2 are carried over unchanged from 2.9.0-av.1 (Mac
+  runners oversubscribed; no Mac-side change).

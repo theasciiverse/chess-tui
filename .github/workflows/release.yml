@@ -56,6 +56,10 @@ jobs:
           path: dist/*
 
   macos:
+    # off while GitHub's Mac runners are oversubscribed: macos-carry brings
+    # the last release's macOS archives instead; set this back to true and
+    # put macos for macos-carry in release's needs to build them again
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -84,10 +88,44 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/*
 
-  # Stockfish for Windows is cross-built with MinGW, then packed beside the
-  # MSVC build of chess-tui
-  stockfish-windows:
+  # Stockfish for Windows is cross-built with MinGW (llvm-mingw for ARM64),
+  # then packed beside the MSVC build of chess-tui; its artifact names keep
+  # out of the release's "*-*-*" pattern
+  macos-carry:
+    # carries the macOS archives of $MAC_FROM over unchanged (this release
+    # changes nothing on the Mac side)
     runs-on: ubuntu-24.04
+    env:
+      MAC_FROM: 2.9.0-av.1
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the previous macOS archives
+        run: |
+          mkdir -p dist
+          gh release download "$MAC_FROM" -R "$GITHUB_REPOSITORY" -p '*-apple-darwin*' -D dist
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: carried-apple-darwin
+          path: dist/*
+
+  stockfish-windows:
+    # cross-built on Linux: apt's MinGW-w64 for x64, llvm-mingw (pinned) for
+    # ARM64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, cross: x86_64-w64-mingw32, sf: x86-64,
+              ldextra: "-static -Wl,--whole-archive -lwinpthread -Wl,--no-whole-archive" }
+          - { target: aarch64-pc-windows-msvc, cross: aarch64-w64-mingw32, sf: general-64,
+              ldextra: "-static -lpthread" }
+    runs-on: ubuntu-24.04
+    env:
+      CROSS: ${{ matrix.cross }}
+      LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,23 +133,37 @@ jobs:
 
       - name: Build
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq g++-mingw-w64-x86-64
-          ARCH=x86-64 COMP=mingw CXX=x86_64-w64-mingw32-g++ EXE=.exe STRIP=x86_64-w64-mingw32-strip \
-            LDEXTRA="-static -Wl,--whole-archive -lwinpthread -Wl,--no-whole-archive" \
+          if [ "$CROSS" = x86_64-w64-mingw32 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq g++-mingw-w64-x86-64
+          else
+            curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.tar.xz" | sha256sum -c
+            tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/$LLVM_MINGW/bin:$PATH"
+          fi
+          ARCH=${{ matrix.sf }} COMP=mingw CXX=$CROSS-g++ EXE=.exe STRIP=$CROSS-strip \
+            LDEXTRA="${{ matrix.ldextra }}" \
             asciiverse/stockfish.sh
           file stage/stockfish.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: stockfish-windows
+          name: stockfish_${{ matrix.sf }}
           path: stage/*
 
   windows:
     needs: stockfish-windows
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest, sf: x86-64 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm, sf: general-64 }
+    runs-on: ${{ matrix.runner }}
     env:
-      TARGET: x86_64-pc-windows-msvc
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,12 +171,19 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: stockfish-windows
+          name: stockfish_${{ matrix.sf }}
           path: stage
 
       - name: Build and package
         shell: bash
         run: |
+          # the Windows ARM64 image may come without Rust
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL -o "$RUNNER_TEMP/rustup-init.exe" "https://static.rust-lang.org/rustup/dist/$TARGET/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --default-toolchain stable --profile minimal
+            export PATH="$USERPROFILE/.cargo/bin:$PATH"
+          fi
+          rustup target add "$TARGET"
           cargo build --release --locked --target "$TARGET"
           EXE=.exe asciiverse/package.sh "$TARGET" "target/$TARGET/release/chess-tui.exe"
 
@@ -134,7 +193,7 @@ jobs:
           path: dist/*.zip
 
   release:
-    needs: [linux, macos, windows]
+    needs: [linux, macos-carry, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
